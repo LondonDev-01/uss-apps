@@ -84,6 +84,7 @@ export function parseExcelToHorarioCrudo(data: unknown[][]): HorarioCrudo[] {
   const hrFinIdx = findColIdx(headers, ['hr_fin', 'h_fin'])
   const nombreProfIdx = findColIdx(headers, ['nombre_'])
   const apellidoProfIdx = findColIdx(headers, ['apellido'])
+  const salaIdx = findColIdx(headers, ['sala', 'salon', 'salón'])
   const icifIdx = findColIdx(headers, ['icif'])
   
   // Construir mapa de día -> índice de columna
@@ -159,7 +160,7 @@ export function parseExcelToHorarioCrudo(data: unknown[][]): HorarioCrudo[] {
       tipo,
       seccion,
       hora_str: horaStr,
-      ubicacion: '',
+      ubicacion: salaIdx >= 0 ? String(row[salaIdx] || '').trim() : '',
       instructor,
       campus: 'USS',
       cupos_disponibles: 0,

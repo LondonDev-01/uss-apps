@@ -131,7 +131,8 @@ function consolidarOpciones(
   const nombres: string[] = []
   
   for (const [titulo, tipos] of Object.entries(agrupacion)) {
-    const opts: OpcionRamo[] = []
+    let opts: OpcionRamo[] = []
+    const optsLigadas: OpcionRamo[] = []
     
     if (tipos.TEO && tipos.LAB) {
       for (const teoBlocks of tipos.TEO) {
@@ -149,9 +150,14 @@ function consolidarOpciones(
           
           const combo = [...teoBlocks, ...labBlocks]
           const [valido] = verificarConflictos(combo)
-          if (valido) opts.push(combo)
+          if (valido) {
+            opts.push(combo)
+            if (match) optsLigadas.push(combo)
+          }
         }
       }
+      // Si hay ligas definidas, solo se permiten parejas TEO+LAB ligadas
+      if (optsLigadas.length > 0) opts = optsLigadas
     }
     
     if (opts.length === 0) {
