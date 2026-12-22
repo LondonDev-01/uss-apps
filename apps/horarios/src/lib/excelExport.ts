@@ -1,26 +1,14 @@
 import { ClaseConDia } from '../types'
 import { getNrcColor, normTipo } from './colors'
 import * as XLSX from 'xlsx-js-style'
+import { buildSlotMins, hhmmToMin } from './slots'
 
 const DIAS_FULL = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
-
-// Bloques USS fijos (misma grilla que ScheduleGrid.tsx)
-const USS_SLOTS = ['08:00', '09:30', '11:00', '12:30', '13:11', '14:40', '16:00', '17:35', '19:00']
-const USS_SLOT_MIN = USS_SLOTS.map(hhmmToMin)
-
-function hhmmToMin(s: string): number {
-  const [h, m] = s.split(':').map(Number)
-  return h * 60 + m
-}
 
 function minToHhmm(m: number): string {
   const h = Math.floor(m / 60)
   const mm = m % 60
   return `${String(h).padStart(2, '0')}:${String(mm).padStart(2, '0')}`
-}
-
-function slotEnd(idx: number): number {
-  return idx < USS_SLOT_MIN.length - 1 ? USS_SLOT_MIN[idx + 1] : Infinity
 }
 
 function toRgb(hex: string): string {
@@ -58,6 +46,10 @@ export function generarExcelColoreado(horario: ClaseConDia[]): Uint8Array {
   if (horario.length === 0) {
     return generarExcelVacio()
   }
+
+  // Franjas: base de 90 min + horas de inicio reales (evita que un bloque "se coma" a otro)
+  const USS_SLOT_MIN = buildSlotMins(horario)
+  const slotEnd = (idx: number) => (idx < USS_SLOT_MIN.length - 1 ? USS_SLOT_MIN[idx + 1] : Infinity)
 
   const diasPresentes = new Set(horario.map(c => c.dia))
   const dias = DIAS_FULL.filter(d => diasPresentes.has(d))

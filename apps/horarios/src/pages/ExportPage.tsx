@@ -2,51 +2,9 @@ import { motion } from 'framer-motion'
 import { useState, SVGProps } from 'react'
 import { useStore } from '../store'
 import { ClaseConDia } from '../types'
-import { Download, FileSpreadsheet, FileCode, CalendarClock, ChevronDown, Loader2, Sparkles, RotateCcw, Palette } from '../icons'
+import { Download, FileText, FileCode, CalendarClock, ChevronDown, Loader2, Sparkles, RotateCcw, Palette, Eye } from '../icons'
 import { generarExcelColoreado } from '../lib/excelExport'
-
-function generarCSV(horario: ClaseConDia[]): string {
-  const grouped: Record<string, { nrc: string; titulo: string; tipo: string; instructor: string; bloques: string[] }> = {}
-  for (const c of horario) {
-    const key = `${c.nrc}|${c.titulo}|${c.tipo}`
-    const lugar = `${c.edificio ?? ''} ${c.salon ?? ''}`.trim()
-    const lugarFinal = ['n/a', 'na', '-', 's/i'].includes(lugar.toLowerCase()) ? '' : lugar
-    const bloque = `${c.dia} ${c.hora_inicio}-${c.hora_fin}${lugarFinal ? ' ' + lugarFinal : ''}`
-    if (!grouped[key]) grouped[key] = { nrc: c.nrc, titulo: c.titulo, tipo: c.tipo, instructor: c.instructor, bloques: [] }
-    grouped[key].bloques.push(bloque)
-  }
-
-  const lines: string[] = []
-  lines.push('NRC,Titulo,Tipo,Instructor,Bloque 1,Bloque 2,Bloque 3')
-  for (const g of Object.values(grouped)) {
-    const row = [g.nrc, g.titulo, g.tipo, g.instructor, ...[0, 1, 2].map(i => g.bloques[i] ?? '')]
-    lines.push(row.map(v => `"${v.replace(/"/g, '""')}"`).join(','))
-  }
-
-  lines.push('')
-  lines.push('ARMADO DEL HORARIO:')
-  const byDay: Record<string, { hora: string; line: string }[]> = {}
-  for (const c of horario) {
-    if (!c.dia) continue
-    const lugar = `${c.edificio ?? ''} ${c.salon ?? ''}`.trim()
-    const lugarFinal = ['n/a', 'na', '-', 's/i'].includes(lugar.toLowerCase()) ? '' : lugar
-    const horaRange = `${c.hora_inicio}-${c.hora_fin}`
-    const line = lugarFinal
-      ? `${c.dia} ${horaRange} ${lugarFinal} — ${c.titulo} (${c.nrc})`
-      : `${c.dia} ${horaRange} — ${c.titulo} (${c.nrc})`
-    ;(byDay[c.dia] ??= []).push({ hora: c.hora_inicio, line })
-  }
-  const order = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
-  for (const d of order) {
-    const items = byDay[d]
-    if (!items || items.length === 0) continue
-    items.sort((a, b) => a.hora.localeCompare(b.hora))
-    lines.push('')
-    lines.push(`${d}:`)
-    for (const it of items) lines.push(it.line)
-  }
-  return lines.join('\n')
-}
+import { generarPNG, generarPDF, renderScheduleCanvas } from '../lib/scheduleImage'
 
 function generarJSON(horario: ClaseConDia[]): string {
   return JSON.stringify(horario.map(c => ({
@@ -102,6 +60,11 @@ function downloadFile(content: BlobPart, filename: string, mime: string) {
 
 type IconComponent = React.ComponentType<SVGProps<SVGSVGElement> & { size?: number }>
 
+interface ExportCtx {
+  titulo: string
+  opcion: number
+}
+
 interface ExportOption {
   id: string
   label: string
@@ -110,20 +73,23 @@ interface ExportOption {
   color: string
   mime: string
   ext: string
-  gen: (horario: ClaseConDia[]) => BlobPart
+  gen: (horario: ClaseConDia[], ctx: ExportCtx) => BlobPart | Promise<BlobPart>
+  visual?: boolean
   recommended?: boolean
 }
 
 const EXPORT_OPTIONS: ExportOption[] = [
   { id: 'xlsx', label: 'Excel Coloreado', desc: 'Horario con colores por ramo, listo para imprimir', icon: Palette, color: 'var(--color-success)', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ext: 'xlsx', gen: generarExcelColoreado, recommended: true },
-  { id: 'csv', label: 'CSV', desc: 'Tabla simple, compatible con Excel/Sheets', icon: FileSpreadsheet, color: 'var(--color-primary)', mime: 'text/csv', ext: 'csv', gen: generarCSV },
+  { id: 'png', label: 'Imagen (PNG)', desc: 'Foto del horario con el diseño de UniHorario, ideal para compartir', icon: Eye, color: 'var(--color-primary)', mime: 'image/png', ext: 'png', gen: (h, ctx) => generarPNG(h, ctx), visual: true },
+  { id: 'pdf', label: 'PDF', desc: 'El mismo diseño en una página, listo para imprimir', icon: FileText, color: 'var(--color-danger)', mime: 'application/pdf', ext: 'pdf', gen: (h, ctx) => generarPDF(h, ctx), visual: true },
   { id: 'ical', label: 'iCal (.ics)', desc: 'Para Google Calendar, Apple Calendar, Outlook', icon: CalendarClock, color: 'var(--color-accent)', mime: 'text/calendar', ext: 'ics', gen: generarICal },
   { id: 'json', label: 'JSON', desc: 'Respaldo técnico o integración con otras apps', icon: FileCode, color: 'var(--color-muted)', mime: 'application/json', ext: 'json', gen: generarJSON },
 ]
 
 export default function ExportPage() {
   const store = useStore()
-  const [generated, setGenerated] = useState<Record<string, string>>({})
+  const [generated, setGenerated] = useState<Record<string, { text?: string; img?: string }>>({})
+  const [titulo, setTitulo] = useState('Mi horario')
   const [generating, setGenerating] = useState<string | null>(null)
 
   if (store.mejoresHorarios.length === 0) {
@@ -142,16 +108,20 @@ export default function ExportPage() {
   const horarioActual = store.mejoresHorarios[store.indiceHorario]
   const num = store.indiceHorario + 1
 
-  const handleGenerate = async (id: string, gen: (h: ClaseConDia[]) => BlobPart) => {
-    setGenerating(id)
-    await new Promise(r => setTimeout(r, 100))
-    const content = gen(horarioActual)
-    if (typeof content === 'string') {
-      setGenerated(prev => ({ ...prev, [id]: content }))
+  const handleGenerate = async (opt: ExportOption) => {
+    setGenerating(opt.id)
+    try {
+      await new Promise(r => setTimeout(r, 100))
+      const ctx: ExportCtx = { titulo: titulo.trim() || 'Mi horario', opcion: num }
+      const content = await opt.gen(horarioActual, ctx)
+      const preview: { text?: string; img?: string } = {}
+      if (typeof content === 'string') preview.text = content
+      if (opt.visual) preview.img = renderScheduleCanvas(horarioActual, { ...ctx, scale: 1 }).toDataURL('image/png')
+      setGenerated(prev => ({ ...prev, [opt.id]: preview }))
+      downloadFile(content, `Horario_Opcion_${num}.${opt.ext}`, opt.mime)
+    } finally {
+      setGenerating(null)
     }
-    const opt = EXPORT_OPTIONS.find(o => o.id === id)!
-    downloadFile(content, `Horario_Opcion_${num}.${opt.ext}`, opt.mime)
-    setGenerating(null)
   }
 
   return (
@@ -179,11 +149,27 @@ export default function ExportPage() {
         </button>
       </motion.div>
 
+      <div className="card rounded-2xl p-4 border border-border flex flex-col sm:flex-row sm:items-center gap-3">
+        <label htmlFor="titulo-horario" className="text-sm font-medium text-fg whitespace-nowrap">
+          Título del horario
+        </label>
+        <input
+          id="titulo-horario"
+          type="text"
+          value={titulo}
+          maxLength={60}
+          onChange={e => setTitulo(e.target.value)}
+          placeholder="Mi horario"
+          className="input w-full sm:max-w-sm text-sm"
+        />
+        <span className="text-xs text-muted">Se usa en la imagen y el PDF.</span>
+      </div>
+
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.15 }}
-        className="grid md:grid-cols-2 lg:grid-cols-4 gap-4"
+        className="grid md:grid-cols-2 xl:grid-cols-3 gap-4"
       >
         {EXPORT_OPTIONS.map((opt, i) => (
           <motion.div
@@ -216,7 +202,7 @@ export default function ExportPage() {
               <motion.button
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
-                onClick={() => handleGenerate(opt.id, opt.gen)}
+                onClick={() => handleGenerate(opt)}
                 disabled={generating === opt.id}
                 className="btn-primary w-full py-3 rounded-xl font-medium flex items-center justify-center gap-2"
               >
@@ -241,18 +227,24 @@ export default function ExportPage() {
                   transition={{ duration: 0.2 }}
                   className="mt-3"
                 >
-                  <details className="group">
+                  <details className="group" open>
                     <summary className="flex items-center gap-2 text-sm text-muted cursor-pointer list-none p-2 rounded-lg hover:bg-accent/30 transition-colors">
                       <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
-                      Ver contenido generado
+                      Vista previa
                     </summary>
-                    <motion.pre
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      className="code-block mt-2"
-                    >
-                      {generated[opt.id].slice(0, 2000)}{generated[opt.id].length > 2000 ? '... (truncado)' : ''}
-                    </motion.pre>
+                    {generated[opt.id].img ? (
+                      <img
+                        src={generated[opt.id].img}
+                        alt={`Vista previa de ${opt.label}`}
+                        className="mt-2 w-full rounded-xl border border-border"
+                      />
+                    ) : generated[opt.id].text ? (
+                      <pre className="code-block mt-2 max-h-96 overflow-auto whitespace-pre">
+                        {generated[opt.id].text}
+                      </pre>
+                    ) : (
+                      <p className="mt-2 px-2 text-xs text-muted">Archivo binario: se descargó listo para abrir.</p>
+                    )}
                   </details>
                 </motion.div>
               )}

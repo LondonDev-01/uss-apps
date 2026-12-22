@@ -1,25 +1,9 @@
 import { motion } from 'framer-motion'
 import { ClaseConDia } from '../types'
 import { getNrcColors, normTipo } from '../lib/colors'
+import { buildSlots, hhmmToMin } from '../lib/slots'
 
 const DIAS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
-// Franjas base de 90 min (bloque de 80 + 10 de recreo): 08:00, 09:30, ... 18:30
-const BASE_SLOTS = ['08:00', '09:30', '11:00', '12:30', '14:00', '15:30', '17:00', '18:30']
-
-function hhmmToMin(s: string): number {
-  try {
-    const [h, m] = s.split(':').map(Number)
-    return h * 60 + m
-  } catch { return 0 }
-}
-
-// Une las franjas base con las horas de inicio reales, para que cualquier horario encaje
-function buildSlots(horario: ClaseConDia[]): string[] {
-  const set = new Set(BASE_SLOTS)
-  for (const c of horario) set.add(c.hora_inicio.length === 4 ? `0${c.hora_inicio}` : c.hora_inicio)
-  return Array.from(set).sort((a, b) => hhmmToMin(a) - hhmmToMin(b))
-}
-
 export { normTipo, getNrcColors }
 
 interface Props {
